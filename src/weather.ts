@@ -1,6 +1,6 @@
 /**
- * Weather over whichever sky it is: rain, or a storm with lightning. Independent of the creatures, it
- * keeps going when they change. The sky itself darkens in sky.ts (see weatherSky); this is what's in it.
+ * Weather over whichever sky it is: rain, a storm with lightning, or snow. Independent of the creatures,
+ * it keeps going when they change. The sky itself darkens in sky.ts (see weatherSky); this is what's in it.
  *
  *   clouds     two sheets of ASCII cloud along the top, one behind the creatures and a thinner one in
  *              front, painted once each and slid along cell by cell. They roll in from the left.
@@ -8,13 +8,15 @@
  *              ledges, on the creatures' backs and as rings on the ground
  *   lightning  strikes now and then, and wherever it's called down (a click, the dragon's roar): a
  *              forked bolt of glyphs that lights the clouds around it and, faintly, the whole sky
+ *   snow       flakes tumble down, stirred by the mouse, and lie in drifts along the ground; fire melts
+ *              it (what settles on the clock and the search box is the page's: see snow.ts)
  *
  * Flashes stay gentle on purpose: the sky only brightens a little, strikes keep MIN_GAP apart however
  * much it's clicked, and under reduced motion there are none.
  */
 import type { Flock } from "./flock";
 import type { RGB } from "./ink";
-import { clamp, hash3, lerp, rand, smoothstep } from "./math";
+import { clamp, hash3, lerp, rand, smoothstep, TAU } from "./math";
 import type { Sky, WeatherKind } from "./sky";
 
 /** Seconds for the clouds to roll in, and out. */
@@ -29,6 +31,11 @@ const FLASH = 0.17;
 const DEEP = 0.34;
 const CLOUD_GLYPHS = ".:-=+*%#";
 const BOLT: RGB = [176, 200, 255];
+/** How heavy the clouds are. */
+const POWER: Record<WeatherKind, number> = { clear: 0.6, rain: 0.6, storm: 1, snow: 0.5 };
+/** Seconds for the drifts to build up most of the way, and how deep they lie on a tab opened in the snow. */
+const SETTLE = 40;
+const LYING = 0.8;
 
 interface Drop {
   x: number;
@@ -38,6 +45,27 @@ interface Drop {
   z: number;
   /** Where it meets the ground, px. */
   ground: number;
+}
+
+interface Flake {
+  x: number;
+  y: number;
+  /** A push from the mouse or a gust, px/s; it wears off. */
+  vx: number;
+  vy: number;
+  /** 0 far → 1 near. */
+  z: number;
+  phase: number;
+  age: number;
+}
+
+/** A lump of snow falling off something. */
+interface Clump {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
 }
 
 /** A splash (on something) or a ring (on the ground), by its age in seconds. */
@@ -75,6 +103,12 @@ export interface Scene {
 const css = (c: RGB, a = 1) => "rgba(" + c.map((v) => clamp(Math.round(v), 0, 255)).join(",") + "," + a.toFixed(3) + ")";
 const mix = (a: RGB, b: RGB, k: number): RGB => [lerp(a[0], b[0], k), lerp(a[1], b[1], k), lerp(a[2], b[2], k)];
 
+/** The colour of lying snow under this sky: 0 its crest → 1 deep in it. */
+export function snowColor(sky: Sky, deep: number): RGB {
+  const crest = mix([255, 255, 255], [236, 243, 255], sky.dark);
+  return mix(crest, mix([150, 172, 212], [84, 104, 160], sky.dark), 0.72 * deep);
+}
+
 /** Smooth noise that repeats every span across, 0 → 1. */
 function noise(x: number, y: number, span: number, sx: number, sy: number, seed: number) {
   const n = Math.max(2, Math.round(span / sx));
@@ -99,14 +133,16 @@ export class Weather {
   kind: WeatherKind = "clear";
   /** No motion: one frame is all there is, and nothing flashes. */
   still = false;
-  /** How much rain is falling, 0 → 1. */
+  /** How much rain is falling, 0 → 1, and how much snow. */
   rain = 0;
+  snow = 0;
   /** How bright the flash is right now, 0 → 1. */
   flash = 0;
 
-  /** 0 clear → 1 arrived; and 0.6 for rain → 1 for a storm. */
+  /** 0 clear → 1 arrived; how heavy it is (see POWER); and 0 snow → 1 rain. */
   private here = 0;
   private power = 0.6;
+  private wet = 1;
   private t = 0;
   /** px across per px down. */
   private slope = 0;
@@ -131,12 +167,21 @@ export class Weather {
 
   private drops: Drop[] = [];
   private splashes: Splash[] = [];
+  private flakes: Flake[] = [];
+  private clumps: Clump[] = [];
+  private steam: { x: number; y: number; age: number }[] = [];
+  /** How deep the snow lies on the ground, px, by column; painted on a canvas of its own. */
+  private bank = new Float32Array(0);
+  private bankShape: HTMLCanvasElement | null = null;
+  private bankTop = 0;
+  private bankTint = "";
+  private bankAge = 9;
   private bolts: Bolt[] = [];
   private sinceStrike = 9;
   private nextStrike = FIRST;
   private nextGlare = 2.5;
   /** Where lightning has been called down, until it may strike again. */
-  private call: { x: number; y: number; age: number } | null = null;
+  private called: { x: number; y: number; age: number } | null = null;
 
   get active() {
     return this.kind !== "clear" || this.here > 0;
@@ -144,14 +189,19 @@ export class Weather {
 
   /** Change the weather: it rolls in or clears up, or is just there if `atOnce`. */
   set(kind: WeatherKind, atOnce = false) {
-    if (kind !== "clear" && this.here === 0) this.power = kind === "storm" ? 1 : 0.6;
+    if (kind !== "clear" && (atOnce || this.here === 0)) {
+      this.power = POWER[kind];
+      this.wet = kind === "snow" ? 0 : 1;
+    }
     this.kind = kind;
     this.nextStrike = Math.max(this.nextStrike, FIRST);
     if (!atOnce) return;
     this.here = kind === "clear" ? 0 : 1;
-    this.power = kind === "storm" ? 1 : 0.6;
-    this.rain = this.here;
+    this.rain = this.here * this.wet;
+    this.snow = this.here * (1 - this.wet);
     this.drops.length = 0;
+    this.flakes.length = 0;
+    this.bank = new Float32Array(0);
   }
 
   resize(w: number, h: number, cw: number, ch: number, dpr: number, font: string) {
@@ -162,22 +212,36 @@ export class Weather {
     this.drops.length = 0;
     this.splashes.length = 0;
     this.bolts.length = 0;
+    this.flakes.length = 0;
+    this.bankAge = 9;
   }
 
   /** Paint the clouds again (the font has loaded, say). */
   repaint() {
     this.sheets = [];
     this.lit = null;
+    this.bankAge = 9;
   }
 
-  /** Call lightning down on (x, y), if there's a storm. */
-  strikeAt(x: number, y: number) {
-    this.call = { x, y, age: 0 };
+  /** The sky was clicked at (x, y), or roared at: a storm strikes there, and snow is blown away from it. */
+  call(x: number, y: number) {
+    if (this.kind === "storm") this.called = { x, y, age: 0 };
+    for (const f of this.flakes) {
+      const d = Math.hypot(f.x - x, f.y - y) || 1;
+      const push = 520 * Math.max(0, 1 - d / 230) * (0.4 + 0.6 * f.z);
+      f.vx += ((f.x - x) / d) * push;
+      f.vy += ((f.y - y) / d) * push;
+    }
   }
 
   /** A drop falls from (x, y): water running off the search box. */
   drip(x: number, y: number) {
-    if (this.drops.length < 900) this.drops.push({ x, y, vy: 30, z: 0.9, ground: this.h * rand(0.95, 0.995) });
+    if (this.active && this.drops.length < 900) this.drops.push({ x, y, vy: 30, z: 0.9, ground: this.h * rand(0.95, 0.995) });
+  }
+
+  /** A lump of snow this big (px) falls from (x, y). */
+  shed(x: number, y: number, vx: number, size: number) {
+    if (this.active && this.clumps.length < 260) this.clumps.push({ x, y, vx, vy: rand(-20, 40), size });
   }
 
   // ── each frame ──────────────────────────────────────────────────────
@@ -187,20 +251,28 @@ export class Weather {
     this.t += dt;
     const on = this.kind !== "clear";
     this.here = clamp(this.here + (on ? dt / ROLL_IN : -dt / ROLL_OUT), 0, 1);
-    if (on) this.power += ((this.kind === "storm" ? 1 : 0.6) - this.power) * Math.min(1, dt * 0.8);
-    this.rain = smoothstep(0.4, 1, this.here);
+    if (on) {
+      this.power += (POWER[this.kind] - this.power) * Math.min(1, dt * 0.8);
+      this.wet = clamp(this.wet + (this.kind === "snow" ? -dt : dt) / 3, 0, 1);
+    }
+    const falling = smoothstep(0.4, 1, this.here);
+    this.rain = falling * this.wet;
+    this.snow = falling * (1 - this.wet);
     const wild = smoothstep(0.6, 1, this.power);
     this.slope = 0.05 + wild * (0.33 + 0.13 * Math.sin(this.t * 0.45) + 0.06 * Math.sin(this.t * 1.3));
     if (!this.active) {
       this.sheets = [];
       this.lit = null;
-      this.drops.length = 0;
-      this.bolts.length = 0;
+      for (const gone of [this.drops, this.bolts, this.flakes, this.clumps, this.steam]) gone.length = 0;
+      this.bank = new Float32Array(0);
+      this.bankShape = null;
       this.flash = 0;
       return;
     }
     if (!this.sheets.length) this.paintSheets();
     this.fall(dt, scene);
+    this.drift(dt, scene);
+    this.lie(dt, scene);
     this.thunder(dt, scene);
   }
 
@@ -256,6 +328,120 @@ export class Weather {
     this.splashes = this.splashes.filter((s) => s.age < (s.ring ? 0.5 : 0.24));
   }
 
+  /** Flakes wander down, melt near fire, and settle on the ledges and the ground. */
+  private drift(dt: number, { flock }: Scene) {
+    const { w, h, cw, flakes, bank, t } = this;
+    const want = Math.round(Math.min(700, (w * h) / 2500) * this.snow);
+    const fresh = flakes.length === 0 && this.here === 1;
+    // Growing, they fade in all over the sky: at their pace, falling in from the top would take a while.
+    while (flakes.length < want) {
+      flakes.push({ x: rand(-20, w + 20), y: rand(0, h), vx: 0, vy: 0, z: Math.random(), phase: rand(0, TAU), age: fresh ? 9 : rand(-1.5, 0) });
+    }
+    const wind = 16 * Math.sin(t * 0.13) + 12 * Math.sin(t * 0.41 + 1);
+    const wear = Math.exp(-1.7 * dt);
+    const { x: px, y: py, vx: pvx, vy: pvy, stir, inside, covered } = flock.pointer;
+    const stirred = inside && !covered && stir > 0.05;
+    let keep = 0;
+    for (const f of flakes) {
+      const y0 = f.y;
+      f.age += dt;
+      f.vx *= wear;
+      f.vy *= wear;
+      if (stirred) {
+        const near = 1 - Math.hypot(f.x - px, f.y - py) / 150;
+        if (near > 0) {
+          const k = Math.min(1, 9 * dt * near * stir);
+          f.vx += (0.45 * pvx - f.vx) * k;
+          f.vy += (0.45 * pvy - f.vy) * k;
+        }
+      }
+      f.x += (wind * lerp(0.5, 1.3, f.z) + Math.sin(t * (0.7 + 0.6 * f.z) + f.phase) * lerp(6, 24, f.z) + f.vx) * dt;
+      f.y += (lerp(24, 92, f.z) + f.vy) * dt;
+      if (f.x < -30) f.x += w + 50;
+      else if (f.x > w + 30) f.x -= w + 50;
+      const c = clamp(Math.floor(f.x / cw), 0, bank.length - 1);
+      const melted = flock.heat.some((q) => Math.hypot(f.x - q.x, f.y - q.y) < q.r * 1.3);
+      if (melted && Math.random() < 0.25) this.puff(f.x, f.y);
+      const landed =
+        f.y > h - (bank[c] || 0) * lerp(1, 0.6, f.z) ||
+        (f.z > 0.5 && flock.perches.some((l) => y0 < l.y && f.y >= l.y && f.x > l.x0 && f.x < l.x1));
+      if (melted || landed) {
+        if (keep >= want) continue;
+        Object.assign(f, { x: rand(-20, w + 20), y: rand(-60, -4), vx: 0, vy: 0, z: Math.random() });
+      }
+      flakes[keep++] = f;
+    }
+    flakes.length = keep;
+
+    keep = 0;
+    for (const l of this.clumps) {
+      l.vy += 760 * dt;
+      l.x += l.vx * dt;
+      l.y += l.vy * dt;
+      const c = Math.floor(l.x / cw);
+      if (c < 0 || c >= bank.length) continue;
+      if (l.y < h - bank[c]) {
+        this.clumps[keep++] = l;
+        continue;
+      }
+      // It lands in the drift with a puff of powder.
+      for (let off = -4; off <= 4; off++) if (bank[c + off] !== undefined) bank[c + off] += l.size * 0.1 * (1 - Math.abs(off) / 5);
+      if (l.size > 4) this.splash(c, Math.floor((h - bank[c]) / this.ch) - 1);
+    }
+    this.clumps.length = keep;
+
+    for (const p of this.steam) {
+      p.age += dt;
+      p.y -= 46 * dt;
+      p.x += Math.sin(p.age * 6 + p.x) * 14 * dt;
+    }
+    this.steam = this.steam.filter((p) => p.age < 1.1);
+  }
+
+  /** The drifts on the ground: they build up unevenly, slump, melt under fire and thaw when it's over. */
+  private lie(dt: number, { flock }: Scene) {
+    const { w, h, cw, cols } = this;
+    const deep = (c: number) => h * (0.02 + 0.058 * noise(c, 0.5, cols, 250 / cw, 1, 17) + 0.014 * noise(c, 0.5, cols, 60 / cw, 1, 23));
+    if (this.bank.length !== cols) {
+      const old = this.bank;
+      this.bank = Float32Array.from({ length: cols }, (_, c) =>
+        old.length ? old[Math.floor((c / cols) * old.length)] : this.kind === "snow" && this.here === 1 ? LYING * deep(c) : 0);
+      this.bankAge = 9;
+    }
+    const { bank } = this;
+    this.bankAge += dt;
+    for (let c = 0; c < cols; c++) {
+      const full = deep(c);
+      if (this.snow > 0) bank[c] += ((dt * full) / SETTLE) * this.snow * 1.6 * Math.max(-1, 1 - bank[c] / full);
+      if (this.kind !== "snow") bank[c] -= (dt * h) / 90;
+      if (bank[c] < 0) bank[c] = 0;
+    }
+    // Steep sides slump.
+    for (let c = 1; c < cols; c++) {
+      const over = bank[c] - bank[c - 1];
+      const loose = Math.abs(over) - 1.1 * cw;
+      if (loose <= 0) continue;
+      const move = Math.sign(over) * loose * Math.min(0.5, 2.5 * dt);
+      bank[c] -= move;
+      bank[c - 1] += move;
+    }
+    for (const q of flock.heat) {
+      const [a, b] = [Math.max(0, Math.floor((q.x - q.r) / cw)), Math.min(cols - 1, Math.floor((q.x + q.r) / cw))];
+      for (let c = a; c <= b; c++) {
+        const off = Math.hypot((c + 0.5) * cw - q.x, Math.min(0, h - bank[c] - q.y)) / q.r;
+        if (off >= 1 || bank[c] <= 0) continue;
+        bank[c] = Math.max(0, bank[c] - 90 * q.a * (1 - off * off) * dt);
+        this.bankAge = Math.max(this.bankAge, 0.15);
+        if (Math.random() < 1.1 * dt) this.puff((c + 0.5) * cw, h - bank[c]);
+      }
+    }
+    if (w && this.clumps.length) this.bankAge = Math.max(this.bankAge, 0.15);
+  }
+
+  private puff(x: number, y: number) {
+    if (this.steam.length < 90) this.steam.push({ x, y, age: 0 });
+  }
+
   private splash(c: number, r: number, ring = false) {
     if (this.splashes.length < 160) this.splashes.push({ c, r, age: 0, ring });
   }
@@ -271,14 +457,14 @@ export class Weather {
       for (const l of b.lamps) glow(l.x, l.y, 0.17 * this.h, BOLT, [226, 236, 255], 0.42 * a);
     }
 
-    if (this.call && (this.call.age += dt) > 1) this.call = null;
+    if (this.called && (this.called.age += dt) > 1) this.called = null;
     if (this.still || this.kind !== "storm" || this.here < 0.75) return;
     this.nextStrike -= dt;
     this.nextGlare -= dt;
     if (this.sinceStrike < MIN_GAP) return;
-    if (this.call) {
-      this.strike(this.call.x, this.call.y, flock);
-      this.call = null;
+    if (this.called) {
+      this.strike(this.called.x, this.called.y, flock);
+      this.called = null;
     } else if (this.nextStrike <= 0) {
       // The top of the clock or the search box now and then; mostly the ground.
       const ledge = Math.random() < 0.3 ? flock.perches[Math.floor(Math.random() * flock.perches.length)] : undefined;
@@ -481,6 +667,87 @@ export class Weather {
     }
     for (const b of this.bolts) this.drawBolt(ctx, b);
     this.drawRain(ctx, sky, false);
+    this.drawFlakes(ctx, sky, false);
+  }
+
+  /** The snow lying on the ground, in front of the creatures but under their lights. */
+  drawGround(ctx: CanvasRenderingContext2D, sky: Sky) {
+    const { w, h, ch, dpr, bank } = this;
+    const most = bank.reduce((a, b) => Math.max(a, b), 0);
+    if (most < 1) return;
+    const tint = css(snowColor(sky, 0));
+    // It changes slowly, so it's only repainted now and then.
+    if (!this.bankShape || this.bankAge > 0.3 || tint !== this.bankTint) this.paintBank(sky, Math.floor((h - most) / ch));
+    this.bankTint = tint;
+    if (this.bankShape) ctx.drawImage(this.bankShape, 0, this.bankTop * ch, w, this.bankShape.height / dpr);
+  }
+
+  private paintBank(sky: Sky, top: number) {
+    const { w, h, cw, ch, dpr, bank } = this;
+    const shape = (this.bankShape ??= document.createElement("canvas"));
+    shape.width = Math.round(w * dpr);
+    shape.height = Math.ceil((h - top * ch) * dpr);
+    this.bankTop = top;
+    this.bankAge = 0;
+    const g = shape.getContext("2d");
+    if (!g) return;
+    g.setTransform(dpr, 0, 0, dpr, 0, -top * ch * dpr);
+    g.font = this.font;
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    const shades = [0, 1, 2, 3, 4, 5].map((n) => css(snowColor(sky, n / 5)));
+    const marks = [0, 1, 2, 3, 4, 5].map((n) => css(mix(snowColor(sky, n / 5), snowColor(sky, 1.6), 0.55)));
+    for (let c = 0; c < bank.length; c++) {
+      const crest = h - bank[c];
+      for (let r = Math.floor(crest / ch); r * ch < h; r++) {
+        const edge = Math.max(crest, r * ch);
+        const tall = (r + 1) * ch - edge;
+        if (r < 0 || tall < 1.5) continue;
+        const shade = Math.min(5, Math.floor(((r * ch - crest) / (0.055 * h)) * 5 + 0.6 * hash3(c, r, 5) + 0.2));
+        g.fillStyle = shades[Math.max(0, shade)];
+        g.fillRect(c * cw + 0.5, edge + 0.5, cw - 0.5, tall - 0.5);
+        const pick = hash3(c, r, 31);
+        if (tall < 0.8 * ch || pick < 0.35) continue;
+        g.fillStyle = marks[Math.max(0, shade)];
+        g.fillText(pick > 0.93 ? "*" : pick > 0.8 ? "+" : pick > 0.6 ? ":" : ".", (c + 0.5) * cw, (r + 0.5) * ch + 1);
+      }
+    }
+  }
+
+  private drawFlakes(ctx: CanvasRenderingContext2D, sky: Sky, near: boolean) {
+    const { cw, ch, w, h } = this;
+    const shown = smoothstep(0, 0.4, this.snow);
+    if (shown > 0) {
+      ctx.fillStyle = css(mix([255, 255, 255], [222, 232, 255], sky.dark));
+      // The nearest few are bigger.
+      const big = this.font.replace(/[\d.]+px/, (size) => Math.round(parseFloat(size) * 1.7) + "px");
+      let large = false;
+      for (const f of this.flakes) {
+        if (f.z > 0.84 !== large) ctx.font = (large = !large) ? big : this.font;
+        if (f.z > 0.5 !== near || f.x < 0 || f.x > w || f.y < 0 || f.y > h || f.age <= 0) continue;
+        ctx.globalAlpha = shown * Math.min(1, f.age) * lerp(0.35, 1, f.z);
+        // The near ones tumble.
+        const turn = Math.floor(f.age * 1.6 + f.phase * 3) % 4;
+        const glyph = f.z > 0.66 ? "*+**"[turn] : f.z > 0.33 ? "+·"[turn >> 1] : ".";
+        ctx.fillText(glyph, (Math.floor(f.x / cw) + 0.5) * cw, (Math.floor(f.y / ch) + 0.5) * ch + 1);
+      }
+      ctx.font = this.font;
+    }
+    if (near) {
+      ctx.fillStyle = css(snowColor(sky, 0));
+      for (const l of this.clumps) {
+        ctx.globalAlpha = 1;
+        const [x, y] = [Math.floor(l.x / cw) * cw, Math.floor(l.y / ch) * ch];
+        if (l.size > 7) ctx.fillRect(x + 1, y + 1, cw - 1, ch - 1);
+        else ctx.fillText(l.size > 3 ? "*" : "·", x + cw / 2, y + ch / 2 + 1);
+      }
+      ctx.fillStyle = css(mix([255, 255, 255], [210, 222, 246], sky.dark));
+      for (const p of this.steam) {
+        ctx.globalAlpha = 0.6 * (1 - p.age / 1.1);
+        ctx.fillText(p.age < 0.4 ? "~" : p.age < 0.8 ? "'" : ".", (Math.floor(p.x / cw) + 0.5) * cw, (Math.floor(p.y / ch) + 0.5) * ch + 1);
+      }
+    }
+    ctx.globalAlpha = 1;
   }
 
   /** In front of them: the thinner clouds, the near rain, and the flash over everything. */
@@ -488,6 +755,7 @@ export class Weather {
     if (!this.sheets.length) return;
     this.drawSheet(ctx, this.sheets[1].tinted, this.sheets[1].rows, FRONT, 0.6);
     this.drawRain(ctx, sky, true);
+    this.drawFlakes(ctx, sky, true);
     this.drawSplashes(ctx, sky, cell);
     this.drawFlash(ctx, "lighter");
   }

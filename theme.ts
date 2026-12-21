@@ -1,7 +1,7 @@
 /**
  * The sky follows the time of day: midnight with stars, fog before dawn, morning mist, day, golden
  * hour, sunset, twilight (see src/sky.ts). The settings drawer can pin it to plain Light or Dark.
- * Rain and storms, also picked there, darken whichever sky it is. The page's own colours follow: light
+ * Rain, storms and snow, also picked there, change whichever sky it is. The page's own colours follow: light
  * text on a dark sky, dark text on a light one.
  */
 import { skyAt, skyColorAt, SKY_LABELS, THEME_SKIES, weatherSky, type AnimalEngine, type Sky, type Theme, type WeatherKind } from "./src";
@@ -37,7 +37,7 @@ export function getThemeMode(): ThemeMode {
   return "auto";
 }
 
-const isWeather = (v: string | null): v is WeatherKind => v === "clear" || v === "rain" || v === "storm";
+const isWeather = (v: string | null): v is WeatherKind => v === "clear" || v === "rain" || v === "storm" || v === "snow";
 
 /** The weather picked in the drawer; `?weather=storm` previews one. */
 export function getWeather(): WeatherKind {

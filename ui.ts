@@ -218,6 +218,96 @@ export function measureLedges(): Ledge[] {
   return ledges;
 }
 
+/** Something snow can lie on (client px): the outline of its top, one height per px across. */
+export interface Shelf {
+  id: string;
+  x: number;
+  tops: Float32Array;
+  /** How deep snow gets on it, px. */
+  deep: number;
+  /** How visible it is: shortcuts that don't match what's typed fade. */
+  fade: number;
+}
+
+/** The top edge of one character, down from the baseline, px by px across a box this wide around its middle. */
+const outlines = new Map<string, Float32Array>();
+function outline(char: string, font: string, size: number, wide: number) {
+  const key = [char, font, wide].join("|");
+  const known = outlines.get(key);
+  if (known) return known;
+  const tops = new Float32Array(wide).fill(NaN);
+  const canvas = document.createElement("canvas");
+  canvas.width = wide;
+  canvas.height = Math.ceil(size * 1.2);
+  const g = canvas.getContext("2d", { willReadFrequently: true });
+  if (!g) return tops;
+  g.font = font;
+  g.textAlign = "center";
+  g.fillText(char, wide / 2, size);
+  const { data } = g.getImageData(0, 0, wide, canvas.height);
+  for (let x = 0; x < wide; x++) {
+    for (let y = 0; y < canvas.height; y++) {
+      if (data[(y * wide + x) * 4 + 3] < 110) continue;
+      tops[x] = y - size;
+      break;
+    }
+  }
+  if (outlines.size > 60) outlines.clear();
+  outlines.set(key, tops);
+  return tops;
+}
+
+/** The top of a box with round corners. */
+function roundTop(r: DOMRect, radius: number) {
+  const R = Math.min(radius, r.height / 2, r.width / 2);
+  return Float32Array.from({ length: Math.round(r.width) }, (_, x) => {
+    const in_ = Math.max(0, R - Math.min(x + 0.5, r.width - x - 0.5));
+    return r.top + R - Math.sqrt(R * R - in_ * in_);
+  });
+}
+
+/** Where snow settles: each of the clock's characters, by its own outline, the search box and the shortcuts. */
+export function measureShelves(): Shelf[] {
+  const shelves: Shelf[] = [];
+  const time = document.querySelector<HTMLElement>(".clock-time");
+  metrics ??= document.createElement("canvas").getContext("2d");
+  if (time && metrics) {
+    const cs = getComputedStyle(time);
+    const size = parseFloat(cs.fontSize);
+    const font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+    const spacing = parseFloat(cs.letterSpacing) || 0;
+    metrics.font = font;
+    const ascent = metrics.measureText("0").fontBoundingBoxAscent;
+    const range = document.createRange();
+    let n = 0;
+    for (const node of time.childNodes) {
+      if (node instanceof HTMLElement && node.classList.contains("period")) continue;
+      const text = node instanceof Text ? node : node.firstChild;
+      if (!(text instanceof Text)) continue;
+      for (let i = 0; i < text.length; i++) {
+        range.setStart(text, i);
+        range.setEnd(text, i + 1);
+        const r = range.getBoundingClientRect();
+        const char = text.data[i];
+        // A px or two of room each side: some digits reach past their box.
+        const wide = Math.round(r.width - spacing) + 4;
+        if (r.width) shelves.push({ id: `clock ${n} ${char}`, x: r.left - 2, tops: outline(char, font, size, wide).map((y) => y + r.top + ascent), deep: 0.17 * size, fade: 1 });
+        n++;
+      }
+    }
+  }
+  const boxes: [string, string, number][] = [["composer", ".composer", 18], ["pill", ".shortcut-pill", 9]];
+  for (const [id, sel, deep] of boxes) {
+    document.querySelectorAll<HTMLElement>(sel).forEach((el, i) => {
+      const r = el.getBoundingClientRect();
+      const cs = getComputedStyle(el);
+      const name = id === "pill" ? el.textContent?.trim() : "";
+      if (r.width) shelves.push({ id: `${id} ${i} ${name}`, x: r.left, tops: roundTop(r, parseFloat(cs.borderTopLeftRadius) || 0), deep, fade: Number(cs.opacity) });
+    });
+  }
+  return shelves;
+}
+
 export interface Choice {
   value: string;
   label: string;

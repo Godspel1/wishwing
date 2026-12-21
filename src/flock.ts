@@ -206,6 +206,14 @@ export interface Animal<C extends Creature = Creature> {
   drawAll?(flock: Flock<C>, pen: Pen): void;
 }
 
+/** Something hot: where, how far it reaches (px), and how hot, 0 → 1. */
+export interface Heat {
+  x: number;
+  y: number;
+  r: number;
+  a: number;
+}
+
 export interface WorldEvent {
   x: number;
   y: number;
@@ -230,6 +238,8 @@ export class Flock<C extends Creature = Creature> {
   events: WorldEvent[] = [];
   /** Where lightning is being called down, by a click or a roar. Only a storm answers. */
   calls: { x: number; y: number }[] = [];
+  /** Where something burns this frame (the dragon's fire), for snow to melt at. */
+  heat: Heat[] = [];
   /** Size of the nearest individuals at size 1, px. */
   base = 120;
   /** Scratch acceleration the steering helpers add into. */

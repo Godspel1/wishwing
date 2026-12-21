@@ -433,7 +433,7 @@ function flame(h: number): RGB {
 }
 
 /** Add the embers' heat up cell by cell, and draw it from dull red wisps to a white-hot core. */
-function drawFire(d: Dragon, pen: Pen) {
+function drawFire(d: Dragon, pen: Pen, flock: Flock$) {
   if (!d.embers.length) return;
   const { cols, rows, cw, ch } = pen;
   if (heat.length !== cols * rows) heat = new Float32Array(cols * rows);
@@ -473,6 +473,11 @@ function drawFire(d: Dragon, pen: Pen) {
   for (let i = Math.floor(every / 2); i < d.embers.length; i += every) {
     const e = d.embers[i];
     pen.glow(e.x, e.y, 0.95 * d.span, [255, 128, 40], [255, 170, 80], 0.3 * (1 - e.age / e.life));
+  }
+  // And a dozen say where it's hot.
+  for (let i = 0; i < d.embers.length; i += Math.max(1, Math.floor(d.embers.length / 12))) {
+    const e = d.embers[i];
+    flock.heat.push({ x: e.x, y: e.y, r: 0.42 * d.span, a: 1 - e.age / e.life });
   }
 }
 
@@ -863,7 +868,7 @@ export const dragon: Animal<Dragon> = {
     legs.forEach((i, n) => drawLeg(d, pen, i, n * 2, false));
     drawHead(d, pen);
     drawPearl(d, pen);
-    drawFire(d, pen);
+    drawFire(d, pen, flock);
     // Gold dust off its back.
     for (let i = 4; i < count * 0.9; i += 11) pen.shed(X[i], Y[i], 0.035 * (1 - d.vanish));
     pen.front = 0;

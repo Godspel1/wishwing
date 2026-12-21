@@ -568,13 +568,14 @@ export class AsciiRenderer {
     this.pen.front = 0;
     this.glows.length = 0;
     const animal = flock.animal;
+    flock.heat.length = 0;
     if (animal.drawAll) animal.drawAll(flock, this.pen);
     else if (animal.draw) for (const c of flock.creatures) animal.draw(c, this.pen, flock);
 
     // Now that the creatures are in their cells, so rain can land on them.
     const weather = this.weather.active ? this.weather : null;
     const cell = (i: number) => this.cellFlag[i];
-    for (const c of flock.calls) weather?.strikeAt(c.x, c.y);
+    for (const c of flock.calls) weather?.call(c.x, c.y);
     flock.calls.length = 0;
     weather?.update(dt, { flock, sky: this.sky, cell, glow: this.glowPlain });
 
@@ -593,6 +594,8 @@ export class AsciiRenderer {
     this.drawMist(t, 7, mist * 0.9, 0);
     this.drawTrail(t);
     this.drawCells();
+    // Before the lights, so they shine on it.
+    weather?.drawGround(ctx, this.sky);
     this.drawGlows();
     // A thinner, faster layer in front, so near creatures drift through it too.
     this.drawMist(t + 400, 13, mist * 0.35, this.height * 0.06);

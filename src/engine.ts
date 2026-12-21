@@ -1,5 +1,5 @@
 import { ANIMALS, type AnimalKey } from "./animals";
-import { Flock, type Animal, type Hoop, type Perch, type PointerState, type Tuning } from "./flock";
+import { Flock, type Animal, type Heat, type Hoop, type Perch, type PointerState, type Tuning } from "./flock";
 import { clamp } from "./math";
 import { AsciiRenderer, THEME_SKIES, type Light, type Theme } from "./renderer";
 import type { Sky, WeatherKind } from "./sky";
@@ -10,11 +10,13 @@ const STEP = 1 / 60;
 export interface WeatherView {
   /** Seconds since the last frame; 0 under reduced motion. */
   dt: number;
-  /** How much rain is falling, 0 → 1, and how bright the lightning is right now. */
+  /** How much rain and snow is falling, 0 → 1, and how bright the lightning is right now. */
   rain: number;
+  snow: number;
   flash: number;
-  /** The lights this frame, in page (client) px. */
+  /** The lights this frame, and where something burns, in page (client) px. */
   lights: Light[];
+  heat: Heat[];
 }
 
 /** A built-in animal by name, or any Animal definition. */
@@ -184,11 +186,16 @@ export class AnimalEngine {
     this.weatherListener = fn;
   }
 
-  /** Clear up, rain or storm. It rolls in and out, unless `atOnce` (or under reduced motion). */
+  /** Clear up, rain, storm or snow. It rolls in and out, unless `atOnce` (or under reduced motion). */
   setWeather(kind: WeatherKind, atOnce = false) {
     const still = this.reducedMotion.matches;
     this.renderer.weather.set(kind, atOnce || still);
     if (still) this.drawStill();
+  }
+
+  /** The sky as it is right now, partway through a change included. */
+  get sky() {
+    return this.renderer.sky;
   }
 
   /** Let a drop of water fall from (x, y), page (client) px. */
@@ -196,12 +203,19 @@ export class AnimalEngine {
     this.renderer.weather.drip(x - this.rect.left, y - this.rect.top);
   }
 
+  /** Let a lump of snow fall from (x, y), page (client) px, moving sideways at vx; size in px. */
+  shed(x: number, y: number, vx: number, size: number) {
+    this.renderer.weather.shed(x - this.rect.left, y - this.rect.top, vx, size);
+  }
+
   private draw(dt: number) {
     this.renderer.render(this.flock, dt);
     const lights = this.renderer.lights(this.rect.left, this.rect.top);
     this.lightListener?.(lights);
-    const { rain, flash, still } = this.renderer.weather;
-    this.weatherListener?.({ dt: still ? 0 : dt, rain, flash, lights });
+    const { rain, snow, flash, still } = this.renderer.weather;
+    const { left, top } = this.rect;
+    const heat = this.flock.heat.map((q) => ({ ...q, x: q.x + left, y: q.y + top }));
+    this.weatherListener?.({ dt: still ? 0 : dt, rain, snow, flash, lights, heat });
   }
 
   /** Shoo off anything that has landed (the user is typing, say), and hold off landing for a while. */

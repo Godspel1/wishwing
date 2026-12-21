@@ -100,20 +100,20 @@ export function mixSky(a: Sky, b: Sky, k: number): Sky {
   };
 }
 
-export type WeatherKind = "clear" | "rain" | "storm";
+export type WeatherKind = "clear" | "rain" | "storm" | "snow";
 
-/** What rain and storms turn a light sky and a dark one toward, and how far. */
+/** What rain, storms and snow turn a light sky and a dark one toward, and how far. */
 const OVERCAST: Record<Exclude<WeatherKind, "clear">, { light: Sky; dark: Sky; much: number }> = {
   rain: {
     light: {
       top: [146, 157, 172], mid: [182, 190, 200], bottom: [206, 210, 214],
       grid: [30, 40, 70, 0.06], trailAlpha: 0.7, ink: [48, 56, 78],
-      tint: [0.96, 0.98, 1.02], haze: [226, 232, 240], mist: 0.35, murk: 0.1, stars: 0, dark: 0.04,
+      tint: [0.96, 0.98, 1.02], haze: [226, 232, 240], mist: 0, murk: 0.1, stars: 0, dark: 0.04,
     },
     dark: {
       top: [11, 14, 24], mid: [20, 25, 38], bottom: [34, 41, 56],
       grid: [255, 255, 255, 0.045], trailAlpha: 0.8, ink: [160, 172, 204],
-      tint: [0.95, 0.98, 1.03], haze: [92, 104, 132], mist: 0.35, murk: 0.1, stars: 0, dark: 1,
+      tint: [0.95, 0.98, 1.03], haze: [92, 104, 132], mist: 0, murk: 0.1, stars: 0, dark: 1,
     },
     much: 0.8,
   },
@@ -121,22 +121,39 @@ const OVERCAST: Record<Exclude<WeatherKind, "clear">, { light: Sky; dark: Sky; m
     light: {
       top: [28, 34, 48], mid: [46, 55, 72], bottom: [76, 85, 100],
       grid: [255, 255, 255, 0.05], trailAlpha: 0.8, ink: [206, 214, 232],
-      tint: [0.92, 0.96, 1.05], haze: [132, 144, 164], mist: 0.45, murk: 0.12, stars: 0, dark: 0.98,
+      tint: [0.92, 0.96, 1.05], haze: [132, 144, 164], mist: 0, murk: 0.12, stars: 0, dark: 0.98,
     },
     dark: {
       top: [4, 5, 12], mid: [11, 14, 25], bottom: [25, 31, 46],
       grid: [255, 255, 255, 0.045], trailAlpha: 0.8, ink: [164, 176, 210],
-      tint: [0.93, 0.97, 1.05], haze: [82, 94, 124], mist: 0.45, murk: 0.12, stars: 0, dark: 1,
+      tint: [0.93, 0.97, 1.05], haze: [82, 94, 124], mist: 0, murk: 0.12, stars: 0, dark: 1,
     },
     much: 0.9,
   },
+  // Deep enough by day for white flakes to show; by night the snow gives a little light back.
+  snow: {
+    light: {
+      top: [140, 154, 178], mid: [168, 181, 202], bottom: [198, 208, 224],
+      grid: [30, 44, 84, 0.06], trailAlpha: 0.7, ink: [46, 56, 82],
+      tint: [0.96, 0.99, 1.04], haze: [226, 234, 248], mist: 0, murk: 0.04, stars: 0, dark: 0.04,
+    },
+    dark: {
+      top: [12, 16, 31], mid: [24, 31, 54], bottom: [46, 57, 88],
+      grid: [255, 255, 255, 0.045], trailAlpha: 0.8, ink: [172, 186, 220],
+      tint: [0.94, 0.98, 1.05], haze: [112, 128, 166], mist: 0, murk: 0.04, stars: 0, dark: 1,
+    },
+    much: 0.8,
+  },
 };
 
-/** This sky with rain or a storm in it: darker and greyer, with a little of its own colour left. */
+/**
+ * This sky with rain, a storm or snow in it: greyer, with a little of its own colour left. The clouds
+ * take the place of its stars and mist (which is also the slowest thing to draw).
+ */
 export function weatherSky(sky: Sky, kind: WeatherKind): Sky {
   if (kind === "clear") return sky;
   const { light, dark, much } = OVERCAST[kind];
-  return { ...mixSky(sky, mixSky(light, dark, sky.dark), much), stars: 0 };
+  return { ...mixSky(sky, mixSky(light, dark, sky.dark), much), stars: 0, mist: 0 };
 }
 
 /** The sky's colour at a height, 0 top → 1 bottom. */

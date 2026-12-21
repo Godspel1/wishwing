@@ -435,6 +435,7 @@ export function mountTweakPanel<T extends Knobs>(
         { value: "clear", label: "Clear" },
         { value: "rain", label: "Rain" },
         { value: "storm", label: "Storm" },
+        { value: "snow", label: "Snow" },
       ], theme.weather, (v) => theme.setWeather(v as WeatherKind));
       cleanups.push(w.destroy);
     }

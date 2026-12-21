@@ -108,6 +108,8 @@ body { font-family: "Geist Variable", Geist, ui-sans-serif, system-ui, sans-seri
 canvas { display: block; width: 100vw; height: 100vh; font-family: "Geist Mono Variable", "Geist Mono", ui-monospace, Menlo, monospace; touch-action: none; }
 /* A small second canvas over the clock, for what passes in front of it (placed by the engine). */
 canvas.over { position: fixed; width: 0; height: 0; pointer-events: none; filter: drop-shadow(0 4px 6px rgba(28, 40, 96, 0.22)); }
+/* Snow lying on the clock, the search box and the shortcuts (see snow.ts). */
+canvas.snow { position: fixed; width: 0; height: 0; pointer-events: none; }
 [data-theme="dark"] canvas.over { filter: drop-shadow(0 5px 7px rgba(0, 0, 0, 0.45)); }
 button { font: inherit; color: inherit; }
 svg { display: block; }

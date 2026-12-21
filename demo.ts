@@ -2,6 +2,7 @@
 import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
 import { rainGlass } from "./glass";
+import { settleSnow } from "./snow";
 import { mountTweakPanel, type Control, type ControlKit } from "./panel";
 import { ANIMAL_KEYS, ANIMALS, AnimalEngine, SHARED_CONTROLS, type AnimalKey, type KnobSpec, type Tuning } from "./src";
 import { applyPageTheme, currentSky, mountTheme, themeFor } from "./theme";
@@ -102,10 +103,15 @@ refreshLedges();
 document.querySelector(".composer textarea")?.addEventListener("input", () => engine.disturb());
 // Fireflies close to the search box light up its rim.
 const composer = document.querySelector<HTMLElement>(".composer");
-if (composer) {
-  engine.onLights(rimLight(composer));
-  // Rain runs down its glass and drips off the bottom.
-  engine.onWeather(rainGlass(composer, (x, y) => engine.drip(x, y)));
-}
+if (composer) engine.onLights(rimLight(composer));
 mountGreeting();
 mountClock();
+
+// Rain runs down the search box and drips off the bottom; snow settles on whatever will hold it.
+const drip = (x: number, y: number) => engine.drip(x, y);
+const wetGlass = composer && rainGlass(composer, drip);
+const lieSnow = settleSnow({ sky: () => engine.sky, drip, shed: (x, y, vx, size) => engine.shed(x, y, vx, size) });
+engine.onWeather((view) => {
+  wetGlass?.(view);
+  lieSnow(view);
+});
