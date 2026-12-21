@@ -325,6 +325,7 @@ function fly(d: Dragon, flock: Flock$, dt: number) {
     if (!prey.blow && aimed && D < 5 * H) {
       prey.blow = t + 1.3;
       prey.until = prey.blow;
+      flock.calls.push({ x: prey.x, y: prey.y });
     }
     pace = prey.blow ? 0.45 * cruise : cruise * (1 + 1.2 * smoothstep(2 * H, 6 * H, D));
     jaw = prey.blow ? 1 : 0.4;

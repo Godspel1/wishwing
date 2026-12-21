@@ -14,7 +14,8 @@ A Chrome new tab page: butterflies made of text characters drift across a dark s
 - **Shortcuts** under the search box, with each site's icon. Hover one to edit (✎) or remove (×) it, drag to reorder, or click **Add** for your own.
 - **Fireflies** instead of butterflies, picked under Creature in the settings drawer: soft warm lights with a crisp point that wander and blink in bursts, setting each other off in waves. Most hover low over a meadow of swaying ASCII grass along the bottom, lighting up the blades and grid lines around them. They drift over to circle the mouse pointer and flash back at it (a fast swipe scatters them), and some settle on the clock and the search box, whose rim glows where they sit. Click the sky for a ripple of flashes.
 - **A dragon**, also under Creature: one long ASCII dragon hunting a glowing pearl. The pearl goes to your mouse pointer, and the dragon chases it down and coils around it. Leave it alone and it wanders off, now and then winding through the clock, in front of some digits and behind others. Click the sky and it turns on that spot and breathes fire, lighting up the grid and the rim of the search box. It slips behind the clock while you type. Raise Amount for company in other colours.
-- **Settings drawer**: click the gear in the bottom-right corner, press <kbd>T</kbd>, or hold the mouse at the left or right edge of the screen for a second. Pick the sky, the creature and a mood (Calm, Lively, Swarm, Still), or set the amount, speed, size and colour yourself. Everything else, including the glass look, is under Advanced.
+- **Rain and storms** over any of it, picked under Weather in the settings drawer. ASCII clouds roll in along the top, darkening whichever sky it is, and rain slants down past the creatures: it splashes on the clock, the search box and the creatures' backs, and rings on the ground. On the search box it beads up on the glass and runs down in fits and starts, faintest behind what you type. A storm adds lightning, forking down from clouds it lights up. Click the sky to call it down; the dragon does it with its roar. The flashes are kept soft and well apart, and there are none if your system asks for reduced motion.
+- **Settings drawer**: click the gear in the bottom-right corner, press <kbd>T</kbd>, or hold the mouse at the left or right edge of the screen for a second. Pick the sky, the weather, the creature and a mood (Calm, Lively, Swarm, Still), or set the amount, speed, size and colour yourself. Everything else, including the glass look, is under Advanced.
 
 Everything you change is saved in your browser only. The only permission the extension asks for is `favicon`, to show the shortcuts' site icons from Chrome's own cache.
 
@@ -51,9 +52,10 @@ Then open `http://localhost:5173`.
 - `ui.ts`: greeting and clock.
 - `search.ts`: the search box, its site prefixes and picking shortcuts with Tab.
 - `shortcuts.ts`: the shortcut pills, their add/edit form and drag-to-reorder.
-- `theme.ts` and `src/sky.ts`: the sky through the day, and the page colours that follow it. Add `?hour=17.2` to the URL to preview another time.
+- `theme.ts` and `src/sky.ts`: the sky through the day, and the page colours that follow it. Add `?hour=17.2` to the URL to preview another time, or `?weather=storm` another weather.
+- `glass.ts`: the rain running down the search box.
 - `panel.ts`: the settings drawer.
-- `src/`: the animation engine (`flock.ts`), the character renderer (`renderer.ts`), the sky (`sky.ts`) and the creatures (`animals/butterflies.ts`, `animals/fireflies.ts`, `animals/dragon.ts`).
+- `src/`: the animation engine (`flock.ts`), the character renderer (`renderer.ts`), the sky (`sky.ts`), the weather in it (`weather.ts`) and the creatures (`animals/butterflies.ts`, `animals/fireflies.ts`, `animals/dragon.ts`).
 - `public/`: the extension manifest and icons.
 
 ## Credits

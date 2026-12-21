@@ -1,15 +1,18 @@
 /**
  * The sky follows the time of day: midnight with stars, fog before dawn, morning mist, day, golden
  * hour, sunset, twilight (see src/sky.ts). The settings drawer can pin it to plain Light or Dark.
- * The page's own colours follow: light text on a dark sky, dark text on a light one.
+ * Rain and storms, also picked there, darken whichever sky it is. The page's own colours follow: light
+ * text on a dark sky, dark text on a light one.
  */
-import { skyAt, skyColorAt, SKY_LABELS, THEME_SKIES, type AnimalEngine, type Sky, type Theme } from "./src";
+import { skyAt, skyColorAt, SKY_LABELS, THEME_SKIES, weatherSky, type AnimalEngine, type Sky, type Theme, type WeatherKind } from "./src";
 
 export type ThemeMode = "auto" | "light" | "dark";
 
 const MODE_KEY = "wishless-tab:theme";
-/** How long a change of sky takes to cross over, ms. */
+const WEATHER_KEY = "wishless-tab:weather";
+/** How long a change of sky takes to cross over, ms, and a change of weather. */
 const FADE = 2500;
+const WEATHER_FADE = 5000;
 /** Roughly where the clock and greeting sit, as a fraction of the screen height. */
 const MASTHEAD_Y = 0.27;
 
@@ -34,9 +37,22 @@ export function getThemeMode(): ThemeMode {
   return "auto";
 }
 
-/** The sky to show right now for this mode. */
-export function currentSky(mode = getThemeMode()): Sky {
-  return mode === "auto" ? skyAt(now()).sky : THEME_SKIES[mode];
+const isWeather = (v: string | null): v is WeatherKind => v === "clear" || v === "rain" || v === "storm";
+
+/** The weather picked in the drawer; `?weather=storm` previews one. */
+export function getWeather(): WeatherKind {
+  const asked = new URLSearchParams(location.search).get("weather");
+  if (isWeather(asked)) return asked;
+  try {
+    const saved = localStorage.getItem(WEATHER_KEY);
+    if (isWeather(saved)) return saved;
+  } catch {}
+  return "clear";
+}
+
+/** The sky to show right now for this mode, in this weather. */
+export function currentSky(mode = getThemeMode(), weather = getWeather()): Sky {
+  return weatherSky(mode === "auto" ? skyAt(now()).sky : THEME_SKIES[mode], weather);
 }
 
 /** Which set of page colours suits this sky. */
@@ -59,14 +75,21 @@ export function applyPageTheme(sky = currentSky()) {
 /** Keep the page and the engine on the current sky, checking every minute and whenever the tab comes back. */
 export function mountTheme(engine: AnimalEngine) {
   let mode = getThemeMode();
+  let weather = getWeather();
 
-  const apply = (fade: number) => {
-    const sky = currentSky(mode);
-    applyPageTheme(sky);
+  let turning = 0;
+
+  /** Cross over to the current sky; `hold` ms pass before the page's colours follow. */
+  const apply = (fade: number, hold = 0) => {
+    const sky = currentSky(mode, weather);
+    clearTimeout(turning);
+    if (hold) turning = window.setTimeout(() => applyPageTheme(sky), hold);
+    else applyPageTheme(sky);
     engine.setSky(sky, { fade });
   };
 
   apply(0);
+  engine.setWeather(weather, true);
   setInterval(() => apply(FADE), 60_000);
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) apply(FADE);
@@ -86,6 +109,20 @@ export function mountTheme(engine: AnimalEngine) {
         localStorage.setItem(MODE_KEY, next);
       } catch {}
       apply(FADE);
+    },
+    get weather() {
+      return weather;
+    },
+    /** Change the weather: it rolls in (or clears) while the sky changes with it. */
+    setWeather(next: WeatherKind) {
+      weather = next;
+      try {
+        localStorage.setItem(WEATHER_KEY, next);
+      } catch {}
+      // The sky takes a while to darken or clear, so the text turns light or dark about halfway there.
+      const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      apply(WEATHER_FADE, still ? 0 : WEATHER_FADE * 0.42);
+      engine.setWeather(next);
     },
   };
 }

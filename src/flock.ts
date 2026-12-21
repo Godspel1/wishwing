@@ -228,6 +228,8 @@ export class Flock<C extends Creature = Creature> {
   time = 0;
   creatures: C[] = [];
   events: WorldEvent[] = [];
+  /** Where lightning is being called down, by a click or a roar. Only a storm answers. */
+  calls: { x: number; y: number }[] = [];
   /** Size of the nearest individuals at size 1, px. */
   base = 120;
   /** Scratch acceleration the steering helpers add into. */
@@ -308,6 +310,7 @@ export class Flock<C extends Creature = Creature> {
       return;
     }
     this.events.push({ x, y, radius: 6, amount: 1.4 });
+    this.calls.push({ x, y });
     for (const c of this.creatures) {
       const dx = c.x - x;
       const dy = c.y - y;

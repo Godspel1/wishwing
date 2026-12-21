@@ -7,12 +7,14 @@
  *      partial cells a light edge glyph), line glyphs that follow their angle
  *      for legs and feelers, and single-glyph dots. Far animals fade into the
  *      background, and every colour turns with the Hue shift knob.
- *   4. whatever flies in front of the page (see Pen.front), again on a small canvas above it
+ *   4. the weather, if any, behind and in front of the animals (see weather.ts)
+ *   5. whatever flies in front of the page (see Pen.front), again on a small canvas above it
  */
 import type { Animal, Flock, Tuning } from "./flock";
 import { INK_BODY, INK_DARK, INK_GLASS, INK_GLOW, INK_LIT, INK_SCALE, INK_SHIMMER, INK_SPOT, type Ink, type RGB } from "./ink";
 import { clamp, hash3 } from "./math";
 import { mixSky, SKIES, skyColorAt, type Sky } from "./sky";
+import { Weather } from "./weather";
 
 const ALPHA_LEVELS = 6;
 export type Theme = "light" | "dark";
@@ -250,6 +252,7 @@ export class AsciiRenderer {
   rows = 0;
   sky: Sky = SKIES.day;
   readonly pen = new Pen(this);
+  readonly weather = new Weather();
 
   private ctx: CanvasRenderingContext2D;
   private bg: HTMLCanvasElement;
@@ -268,7 +271,7 @@ export class AsciiRenderer {
   private mistShape: HTMLCanvasElement = document.createElement("canvas");
   private mistTinted: HTMLCanvasElement = document.createElement("canvas");
   private mistColor = "";
-  /** Soft lights queued by the animals this frame (see Pen.glow). */
+  /** Soft lights queued this frame (see Pen.glow), in their final colours. */
   private glows: { x: number; y: number; r: number; color: RGB; core: RGB; a: number; glyph: string }[] = [];
 
   private energy = new Float32Array(0);
@@ -299,6 +302,10 @@ export class AsciiRenderer {
 
   setFontFamily(family: string) {
     if (family) this.fontFamily = family;
+  }
+
+  private get font() {
+    return `600 ${Math.round(this.ch * 0.74)}px ${this.fontFamily}`;
   }
 
   /** The plain light or dark sky. */
@@ -425,6 +432,7 @@ export class AsciiRenderer {
       this.cellGlyph = new Uint16Array(n);
       this.cellFront = new Uint8Array(n);
     }
+    this.weather.resize(width, height, this.cw, this.ch, dpr, this.font);
     this.placeStars();
     this.shapeMist();
     this.measureRows();
@@ -563,23 +571,32 @@ export class AsciiRenderer {
     if (animal.drawAll) animal.drawAll(flock, this.pen);
     else if (animal.draw) for (const c of flock.creatures) animal.draw(c, this.pen, flock);
 
+    // Now that the creatures are in their cells, so rain can land on them.
+    const weather = this.weather.active ? this.weather : null;
+    const cell = (i: number) => this.cellFlag[i];
+    for (const c of flock.calls) weather?.strikeAt(c.x, c.y);
+    flock.calls.length = 0;
+    weather?.update(dt, { flock, sky: this.sky, cell, glow: this.glowPlain });
+
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.drawImage(this.bg, 0, 0);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    ctx.font = `600 ${Math.round(ch * 0.74)}px ${this.fontFamily}`;
+    ctx.font = this.font;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
 
     const t = flock.time;
     const mist = this.sky.mist * (0.85 + 0.15 * Math.sin(t * 0.07));
     this.drawStars(t);
+    weather?.drawBehind(ctx, this.sky);
     this.drawMist(t, 7, mist * 0.9, 0);
     this.drawTrail(t);
     this.drawCells();
     this.drawGlows();
     // A thinner, faster layer in front, so near creatures drift through it too.
     this.drawMist(t + 400, 13, mist * 0.35, this.height * 0.06);
+    weather?.drawFront(ctx, this.sky, cell);
     this.drawOver();
   }
 
@@ -643,6 +660,10 @@ export class AsciiRenderer {
       }
     }
     ctx.globalAlpha = 1;
+    if (o.used && this.weather.active) {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      this.weather.drawFlash(ctx, "source-atop");
+    }
   }
 
   // ── trail ───────────────────────────────────────────────────────────
@@ -655,12 +676,18 @@ export class AsciiRenderer {
   }
 
   glow(x: number, y: number, r: number, color: RGB, core: RGB, a: number, glyph = "") {
-    if (a > 0.01 && r > 0.5) this.glows.push({ x, y, r, color, core, a: Math.min(1, a), glyph });
+    if (a <= 0.01 || r <= 0.5) return;
+    this.glows.push({ x, y, r, color: this.turn(...color), core: this.turn(...core), a: Math.min(1, a), glyph });
   }
+
+  /** A light in its own colour, whatever the Hue shift knob does to the animals. */
+  private glowPlain = (x: number, y: number, r: number, color: RGB, core: RGB, a: number) => {
+    if (a > 0.01) this.glows.push({ x, y, r, color, core, a, glyph: "" });
+  };
 
   /** The lights drawn this frame (see Pen.glow), moved by (dx, dy), in their on-screen colour. */
   lights(dx = 0, dy = 0): Light[] {
-    return this.glows.map((l) => ({ x: l.x + dx, y: l.y + dy, r: l.r, a: l.a, color: this.turn(l.color[0], l.color[1], l.color[2]) }));
+    return this.glows.map((l) => ({ x: l.x + dx, y: l.y + dy, r: l.r, a: l.a, color: l.color }));
   }
 
   private drawGlows() {
@@ -669,10 +696,8 @@ export class AsciiRenderer {
     const dark = this.pen.dark;
     // Light adds up on a dark sky; on a pale one it has to be painted on.
     ctx.globalCompositeOperation = dark > 0.4 ? "lighter" : "source-over";
-    const rgba = (c: RGB, a: number) => {
-      const [r, g, b] = this.turn(c[0], c[1], c[2]);
-      return `rgba(${clamp(Math.round(r), 0, 255)},${clamp(Math.round(g), 0, 255)},${clamp(Math.round(b), 0, 255)},${a.toFixed(3)})`;
-    };
+    const rgba = ([r, g, b]: RGB, a: number) =>
+      `rgba(${clamp(Math.round(r), 0, 255)},${clamp(Math.round(g), 0, 255)},${clamp(Math.round(b), 0, 255)},${a.toFixed(3)})`;
     for (const l of glows) {
       // With a glyph for its point, the light itself stays soft at the centre instead of a blob.
       const hot = l.glyph ? 0.6 : 1;

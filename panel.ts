@@ -2,10 +2,11 @@
  * Settings drawer. Hidden until the mouse rests at the left or right edge for a second, the gear
  * in the corner is clicked, or T is pressed.
  *
- *   Scene     theme, creature, a mood preset, and the four sliders most people want
+ *   Scene     sky, weather, creature, a mood preset, and the four sliders most people want
  *   Profile   the name in the greeting
  *   Advanced  (collapsed) every other knob, the search box glass, Copy and Reset
  */
+import type { WeatherKind } from "./src";
 import type { ThemeMode } from "./theme";
 import { getGreetingName, mountChoices, setGreetingName } from "./ui";
 
@@ -152,8 +153,14 @@ export function mountTweakPanel<T extends Knobs>(
     animals?: AnimalChoice[];
     currentAnimal?: string;
     onPickAnimal?: (key: string) => void;
-    /** The time-of-day sky, to pick Auto / Light / Dark; `now` names what the sky is doing. */
-    theme?: { readonly mode: ThemeMode; readonly now?: string; setMode(mode: ThemeMode): void };
+    /** The time-of-day sky, to pick Auto / Light / Dark (`now` names what the sky is doing), and the weather in it. */
+    theme?: {
+      readonly mode: ThemeMode;
+      readonly now?: string;
+      setMode(mode: ThemeMode): void;
+      readonly weather: WeatherKind;
+      setWeather(kind: WeatherKind): void;
+    };
   } = {},
 ) {
   let activeStorageKey = storageKey;
@@ -421,6 +428,15 @@ export function mountTweakPanel<T extends Knobs>(
         refreshAll();
       });
       cleanups.push(c.destroy);
+
+      const sky = el("div", "choices");
+      look.push(choiceRow("Weather", sky));
+      const w = mountChoices(sky, [
+        { value: "clear", label: "Clear" },
+        { value: "rain", label: "Rain" },
+        { value: "storm", label: "Storm" },
+      ], theme.weather, (v) => theme.setWeather(v as WeatherKind));
+      cleanups.push(w.destroy);
     }
     if (animals.length > 1) {
       const host = el("div", "choices");

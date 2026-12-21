@@ -2,9 +2,20 @@ import { ANIMALS, type AnimalKey } from "./animals";
 import { Flock, type Animal, type Hoop, type Perch, type PointerState, type Tuning } from "./flock";
 import { clamp } from "./math";
 import { AsciiRenderer, THEME_SKIES, type Light, type Theme } from "./renderer";
-import type { Sky } from "./sky";
+import type { Sky, WeatherKind } from "./sky";
 
 const STEP = 1 / 60;
+
+/** The weather as the page sees it each frame (see AnimalEngine.onWeather). */
+export interface WeatherView {
+  /** Seconds since the last frame; 0 under reduced motion. */
+  dt: number;
+  /** How much rain is falling, 0 → 1, and how bright the lightning is right now. */
+  rain: number;
+  flash: number;
+  /** The lights this frame, in page (client) px. */
+  lights: Light[];
+}
 
 /** A built-in animal by name, or any Animal definition. */
 const resolve = (animal: AnimalKey | Animal<any>) => (typeof animal === "string" ? ANIMALS[animal] : animal);
@@ -43,6 +54,7 @@ export class AnimalEngine {
   private over: HTMLCanvasElement | null;
   private size = { width: 0, height: 0 };
   private lightListener: ((lights: Light[]) => void) | null = null;
+  private weatherListener: ((view: WeatherView) => void) | null = null;
 
   /** count pins the population; tuning overrides any of the animal's defaults. */
   constructor(
@@ -66,6 +78,7 @@ export class AnimalEngine {
     this.renderer.setTheme(theme);
     this.reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
     this.flock.still = this.reducedMotion.matches;
+    this.renderer.weather.still = this.reducedMotion.matches;
 
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(canvas);
@@ -87,6 +100,7 @@ export class AnimalEngine {
     this.resize();
     // Canvas text can't trigger a webfont load; once the mono face is in, redraw.
     document.fonts?.load(`600 16px ${getComputedStyle(canvas).fontFamily}`).then(() => {
+      this.renderer.weather.repaint();
       if (!this.disposed && this.reducedMotion.matches) this.drawStill();
     });
     this.schedule();
@@ -165,9 +179,29 @@ export class AnimalEngine {
     this.lightListener = fn;
   }
 
+  /** Hear about the weather each frame; null stops. */
+  onWeather(fn: ((view: WeatherView) => void) | null) {
+    this.weatherListener = fn;
+  }
+
+  /** Clear up, rain or storm. It rolls in and out, unless `atOnce` (or under reduced motion). */
+  setWeather(kind: WeatherKind, atOnce = false) {
+    const still = this.reducedMotion.matches;
+    this.renderer.weather.set(kind, atOnce || still);
+    if (still) this.drawStill();
+  }
+
+  /** Let a drop of water fall from (x, y), page (client) px. */
+  drip(x: number, y: number) {
+    this.renderer.weather.drip(x - this.rect.left, y - this.rect.top);
+  }
+
   private draw(dt: number) {
     this.renderer.render(this.flock, dt);
-    this.lightListener?.(this.renderer.lights(this.rect.left, this.rect.top));
+    const lights = this.renderer.lights(this.rect.left, this.rect.top);
+    this.lightListener?.(lights);
+    const { rain, flash, still } = this.renderer.weather;
+    this.weatherListener?.({ dt: still ? 0 : dt, rain, flash, lights });
   }
 
   /** Shoo off anything that has landed (the user is typing, say), and hold off landing for a while. */
@@ -245,6 +279,7 @@ export class AnimalEngine {
     this.flock.perches = this.reducedMotion.matches ? [] : this.perches;
     this.flock.hoops = this.reducedMotion.matches ? [] : this.hoops;
     this.flock.still = this.reducedMotion.matches;
+    this.renderer.weather.still = this.reducedMotion.matches;
     if (this.reducedMotion.matches) {
       this.flock.disturb();
       cancelAnimationFrame(this.raf);
