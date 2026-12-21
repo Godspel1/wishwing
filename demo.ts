@@ -6,7 +6,7 @@ import { ANIMAL_KEYS, ANIMALS, AnimalEngine, SHARED_CONTROLS, type AnimalKey, ty
 import { applyPageTheme, currentSky, mountTheme, themeFor } from "./theme";
 import { mountComposer } from "./search";
 import { mountShortcuts } from "./shortcuts";
-import { measureLedges, mountClock, mountGreeting, rimLight } from "./ui";
+import { measureHoops, measureLedges, mountClock, mountGreeting, rimLight } from "./ui";
 
 // Only Chromium can run an SVG filter inside backdrop-filter; everyone else gets frosted glass.
 // (Set here, not in an inline <script>: Chrome blocks inline scripts on extension pages.)
@@ -32,7 +32,9 @@ const tweaksKey = (key: AnimalKey) => `${STORE}tweaks:${key}`;
 // The sky follows the time of day (or whatever the drawer pins it to).
 const sky = currentSky();
 applyPageTheme(sky);
-const engine = new AnimalEngine(document.querySelector("canvas")!, { animal, count, theme: themeFor(sky) });
+const engine = new AnimalEngine(document.querySelector("canvas")!, {
+  animal, count, theme: themeFor(sky), over: document.querySelector<HTMLCanvasElement>("canvas.over"),
+});
 const theme = mountTheme(engine);
 
 /** The current creature's knobs, grouped for the drawer (shared ones it ignores are left out). */
@@ -77,14 +79,15 @@ window.addEventListener("storage", (e) => {
 
 mountComposer(mountShortcuts());
 
-// Butterflies land on the search box and the clock: keep their ledges up to date, and shoo them off
-// while the user types.
+// Butterflies land on the search box and the clock, and the dragon flies through the clock: keep both
+// up to date, and shoo them off while the user types.
 let ledgeFrame = 0;
 const refreshLedges = () => {
   if (ledgeFrame) return;
   ledgeFrame = requestAnimationFrame(() => {
     ledgeFrame = 0;
     engine.setPerches(measureLedges());
+    engine.setHoops(measureHoops());
   });
 };
 const ledgeWatch = new ResizeObserver(refreshLedges);

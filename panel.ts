@@ -229,6 +229,7 @@ export function mountTweakPanel<T extends Knobs>(
 
   const panel = el("aside", "tweaks glass");
   panel.setAttribute("aria-label", "Settings");
+  panel.dataset.covers = "";
 
   const header = el("header", "tweaks-head");
   const title = el("h2", "", "Settings");

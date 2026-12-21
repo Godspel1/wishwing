@@ -7,6 +7,7 @@
  *      partial cells a light edge glyph), line glyphs that follow their angle
  *      for legs and feelers, and single-glyph dots. Far animals fade into the
  *      background, and every colour turns with the Hue shift knob.
+ *   4. whatever flies in front of the page (see Pen.front), again on a small canvas above it
  */
 import type { Animal, Flock, Tuning } from "./flock";
 import { INK_BODY, INK_DARK, INK_GLASS, INK_GLOW, INK_LIT, INK_SCALE, INK_SHIMMER, INK_SPOT, type Ink, type RGB } from "./ink";
@@ -69,6 +70,11 @@ export interface ShapeOptions {
   tilt?: number;
   /** Overrides how far this fades into the background (default: by depth). */
   fog?: number;
+  /**
+   * A quick look at a whole cell by its middle (px), to save sampling it: 0 nothing of the shape in it,
+   * 1 may have an edge in it, 2 wholly inside.
+   */
+  cell?: (px: number, py: number) => number;
 }
 
 /** Hue rotation as a 3×3 colour matrix (the same one CSS hue-rotate() uses). */
@@ -141,6 +147,11 @@ export class Pen {
   theme: Theme = "light";
   /** How dark the sky is right now: 0 light → 1 dark. */
   dark = 0;
+  /**
+   * How far in front of the page what's drawn next is: 0 behind it, like everything else → 1 fully in
+   * front. Only shows over the hoops (see AnimalEngine.setHoops).
+   */
+  front = 0;
 
   constructor(private r: AsciiRenderer) {}
 
@@ -272,6 +283,11 @@ export class AsciiRenderer {
   /** Glyph colour, packed 0xRRGGBB. */
   private cellColor = new Uint32Array(0);
   private cellGlyph = new Uint16Array(0);
+  /** How far in front of the page each cell is, 0 → 255. */
+  private cellFront = new Uint8Array(0);
+
+  /** The canvas above the page, the cells it covers, and whether anything is on it. */
+  private over: { ctx: CanvasRenderingContext2D; c0: number; r0: number; c1: number; r1: number; used: boolean } | null = null;
 
   constructor(private canvas: HTMLCanvasElement, public tuning: Tuning) {
     const ctx = canvas.getContext("2d", { alpha: false });
@@ -407,6 +423,7 @@ export class AsciiRenderer {
       this.cellFill = new Uint32Array(n);
       this.cellColor = new Uint32Array(n);
       this.cellGlyph = new Uint16Array(n);
+      this.cellFront = new Uint8Array(n);
     }
     this.placeStars();
     this.shapeMist();
@@ -539,6 +556,8 @@ export class AsciiRenderer {
     this.diffuse(dt);
 
     this.cellFlag.fill(CELL_NONE);
+    this.cellFront.fill(0);
+    this.pen.front = 0;
     this.glows.length = 0;
     const animal = flock.animal;
     if (animal.drawAll) animal.drawAll(flock, this.pen);
@@ -561,6 +580,69 @@ export class AsciiRenderer {
     this.drawGlows();
     // A thinner, faster layer in front, so near creatures drift through it too.
     this.drawMist(t + 400, 13, mist * 0.35, this.height * 0.06);
+    this.drawOver();
+  }
+
+  // ── in front of the page ────────────────────────────────────────────
+
+  /** Lay `canvas` over a box of the page (canvas px), snapped out to whole cells; null takes it away. */
+  placeOver(canvas: HTMLCanvasElement | null, box: { x0: number; y0: number; x1: number; y1: number } | null) {
+    this.over = null;
+    if (!canvas) return;
+    const { cw, ch, dpr } = this;
+    const c0 = box ? Math.max(0, Math.floor(box.x0 / cw)) : 0;
+    const r0 = box ? Math.max(0, Math.floor(box.y0 / ch)) : 0;
+    const c1 = box ? Math.min(this.cols, Math.ceil(box.x1 / cw)) : 0;
+    const r1 = box ? Math.min(this.rows, Math.ceil(box.y1 / ch)) : 0;
+    const w = Math.max(0, c1 - c0) * cw;
+    const h = Math.max(0, r1 - r0) * ch;
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    canvas.style.width = `${w}px`;
+    canvas.style.height = `${h}px`;
+    canvas.style.left = `${c0 * cw}px`;
+    canvas.style.top = `${r0 * ch}px`;
+    const ctx = w && h ? canvas.getContext("2d") : null;
+    if (ctx) this.over = { ctx, c0, r0, c1, r1, used: false };
+  }
+
+  /** Draw the cells in front of the page again, over it, each on the sky's colour so the page doesn't show through. */
+  private drawOver() {
+    const o = this.over;
+    if (!o) return;
+    const { cols, cw, ch, dpr, cellFlag, cellFill, cellColor, cellGlyph, cellFront } = this;
+    const { ctx } = o;
+    if (o.used) {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+      o.used = false;
+    }
+    const css = (c: number) => rgb(c >>> 16, (c >>> 8) & 255, c & 255);
+    for (let r = o.r0; r < o.r1; r++) {
+      for (let c = o.c0; c < o.c1; c++) {
+        const i = r * cols + c;
+        if (!cellFront[i] || cellFlag[i] === CELL_NONE) continue;
+        if (!o.used) {
+          o.used = true;
+          ctx.setTransform(dpr, 0, 0, dpr, -o.c0 * cw * dpr, -o.r0 * ch * dpr);
+          ctx.font = this.ctx.font;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+        }
+        const x = c * cw;
+        const y = r * ch;
+        ctx.globalAlpha = cellFront[i] / 255;
+        if (cellFlag[i] === CELL_SOLID) {
+          ctx.fillStyle = css(this.rowSky[r]);
+          ctx.fillRect(x, y, cw, ch);
+          ctx.fillStyle = css(cellFill[i]);
+          ctx.fillRect(x + 1, y + 1, cw - 1, ch - 1);
+        }
+        ctx.fillStyle = css(cellColor[i]);
+        ctx.fillText(String.fromCharCode(cellGlyph[i]), x + cw / 2, y + ch / 2 + 1);
+      }
+    }
+    ctx.globalAlpha = 1;
   }
 
   // ── trail ───────────────────────────────────────────────────────────
@@ -717,9 +799,10 @@ export class AsciiRenderer {
    * become solid (or glyph-only, for glows); partial cells become soft edge
    * glyphs, which never cover anything solid.
    */
-  shape(p: Pose, reach: number, sample: Sampler, { light = 1, tilt = 0, fog: baseFog = this.depthFog(p.depth) }: ShapeOptions) {
+  shape(p: Pose, reach: number, sample: Sampler, { light = 1, tilt = 0, fog: baseFog = this.depthFog(p.depth), cell }: ShapeOptions) {
     const fog = withVanish(baseFog, p.vanish);
-    const { cellFlag, cellFill, cellColor, cellGlyph, cw, ch, cols, rows } = this;
+    const { cellFlag, cellFill, cellColor, cellGlyph, cellFront, cw, ch, cols, rows } = this;
+    const front = this.pen.front * 255;
     const ink = this.pen.ink;
     const t = this.pen.t;
     const { shimmer, sparkle } = this.tuning;
@@ -736,6 +819,8 @@ export class AsciiRenderer {
       for (let c = c0; c <= c1; c++) {
         const x = c * cw;
         const y = r * ch;
+        const look = cell ? cell(x + cw / 2, y + ch / 2) : 1;
+        if (look === 0) continue;
         const center = this.probe(sample, p, hc, hs, x + cw / 2, y + ch / 2);
         let hits = center ? 1 : 0;
         let ir = ink.r;
@@ -745,7 +830,8 @@ export class AsciiRenderer {
         const glyphs = ink.glyphs;
         const au = ink.au;
         const av = ink.av;
-        for (let k = 0; k < SUBSAMPLES.length; k += 2) {
+        if (look === 2 && center) hits = 5;
+        else for (let k = 0; k < SUBSAMPLES.length; k += 2) {
           if (this.probe(sample, p, hc, hs, x + SUBSAMPLES[k] * cw, y + SUBSAMPLES[k + 1] * ch)) {
             if (hits === 0) {
               ir = ink.r;
@@ -773,6 +859,7 @@ export class AsciiRenderer {
         // Body-anchored key so each glyph rides along with the animal.
         const key = (hash3(Math.round((au * S) / (cw * 0.9)), Math.round((av * S) / (cw * 0.9)), p.id) * 4294967295) >>> 0;
 
+        if (kind !== INK_GLOW || cellFlag[i] !== CELL_SOLID) cellFront[i] = front;
         if (!solid) {
           // Soft, anti-aliased silhouette: just a glyph that fades into the background.
           const set = coverage >= 0.5 ? EDGE_HEAVY : EDGE_LIGHT;
@@ -864,6 +951,7 @@ export class AsciiRenderer {
       cellFlag[i] = CELL_SOFT;
       cellColor[i] = this.fade(r, g, b, fog, (i / cols) | 0);
       cellGlyph[i] = glyph;
+      this.cellFront[i] = this.pen.front * 255;
       last = i;
     }
     if (tip && last >= 0) cellGlyph[last] = tip.charCodeAt(0);
@@ -876,6 +964,7 @@ export class AsciiRenderer {
     this.cellFlag[i] = CELL_SOFT;
     this.cellColor[i] = this.fade(r, g, b, fog, (i / this.cols) | 0);
     this.cellGlyph[i] = glyph.charCodeAt(0);
+    this.cellFront[i] = this.pen.front * 255;
   }
 
   spot(x: number, y: number, glyph: string, color: RGB, fill: RGB, fog: number) {
@@ -888,6 +977,7 @@ export class AsciiRenderer {
     this.cellFill[i] = this.fade(fr, fg, fb, fog, row);
     this.cellColor[i] = this.fade(r, g, b, fog, row);
     this.cellGlyph[i] = glyph.charCodeAt(0);
+    this.cellFront[i] = this.pen.front * 255;
   }
 
   private drawCells() {

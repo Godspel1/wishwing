@@ -1,5 +1,5 @@
 import { ANIMALS, type AnimalKey } from "./animals";
-import { Flock, type Animal, type Perch, type PointerState, type Tuning } from "./flock";
+import { Flock, type Animal, type Hoop, type Perch, type PointerState, type Tuning } from "./flock";
 import { clamp } from "./math";
 import { AsciiRenderer, THEME_SKIES, type Light, type Theme } from "./renderer";
 import type { Sky } from "./sky";
@@ -33,11 +33,14 @@ export class AnimalEngine {
   /** Canvas position, cached on resize so pointer events never read layout. */
   private rect = { left: 0, top: 0 };
   /** Raw pointer input (canvas px), smoothed into `pointer` once per frame. */
-  private input = { x: 0, y: 0, vx: 0, vy: 0, at: -Infinity, last: 0, inside: false };
+  private input = { x: 0, y: 0, vx: 0, vy: 0, at: -Infinity, last: 0, inside: false, covered: false };
   /** What the flock sees; shared with every Flock (see wire()). */
-  private pointer: PointerState = { x: 0, y: 0, vx: 0, vy: 0, stir: 0, inside: false };
+  private pointer: PointerState = { x: 0, y: 0, vx: 0, vy: 0, stir: 0, inside: false, covered: false };
   /** Landing ledges in canvas px, kept across setAnimal(). */
   private perches: Perch[] = [];
+  /** What creatures may fly through, in canvas px, and the canvas above the page for when they're in front. */
+  private hoops: Hoop[] = [];
+  private over: HTMLCanvasElement | null;
   private size = { width: 0, height: 0 };
   private lightListener: ((lights: Light[]) => void) | null = null;
 
@@ -49,9 +52,11 @@ export class AnimalEngine {
       count,
       theme = "light",
       tuning,
-    }: { animal?: AnimalKey | Animal<any>; count?: number; theme?: Theme; tuning?: Partial<Tuning> } = {},
+      over = null,
+    }: { animal?: AnimalKey | Animal<any>; count?: number; theme?: Theme; tuning?: Partial<Tuning>; over?: HTMLCanvasElement | null } = {},
   ) {
     this.count = count;
+    this.over = over;
     this.animal = resolve(animal);
     this.tuning = { ...this.animal.defaults, ...tuning } as Tuning;
     this.flock = this.wire(new Flock(this.animal, this.tuning, count));
@@ -60,6 +65,7 @@ export class AnimalEngine {
     this.renderer.setAnimal(this.animal, this.tuning);
     this.renderer.setTheme(theme);
     this.reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    this.flock.still = this.reducedMotion.matches;
 
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(canvas);
@@ -115,6 +121,8 @@ export class AnimalEngine {
     flock.pointer = this.pointer;
     // reducedMotion isn't set yet when the constructor wires the first flock.
     flock.perches = this.reducedMotion?.matches ? [] : this.perches;
+    flock.hoops = this.reducedMotion?.matches ? [] : this.hoops;
+    flock.still = this.reducedMotion?.matches ?? false;
     flock.cellH = this.renderer?.ch ?? flock.cellH;
     return flock;
   }
@@ -130,6 +138,26 @@ export class AnimalEngine {
       keepOut: p.keepOut?.map(([a, b]): [number, number] => [a - left, b - left]),
     }));
     this.flock.perches = this.reducedMotion.matches ? [] : this.perches;
+  }
+
+  /** What creatures may fly through, in page (client) px. The canvas above the page covers it, and a little around it. */
+  setHoops(hoops: Hoop[]) {
+    const { left, top } = this.rect;
+    this.hoops = hoops.map((h) => ({ ...h, x0: h.x0 - left, y0: h.y0 - top, x1: h.x1 - left, y1: h.y1 - top }));
+    this.flock.hoops = this.reducedMotion.matches ? [] : this.hoops;
+    this.placeOver();
+  }
+
+  private placeOver() {
+    const around = 48;
+    const box = this.hoops.length ? {
+      x0: Math.min(...this.hoops.map((h) => h.x0)) - around,
+      y0: Math.min(...this.hoops.map((h) => h.y0)) - around,
+      x1: Math.max(...this.hoops.map((h) => h.x1)) + around,
+      // Not down over the date.
+      y1: Math.max(...this.hoops.map((h) => h.y1)) + 8,
+    } : null;
+    this.renderer.placeOver(this.over, box);
   }
 
   /** Hear about the lights (fireflies) drawn each frame, in page (client) px; null stops. */
@@ -174,6 +202,7 @@ export class AnimalEngine {
     this.renderer.resize(rect.width, rect.height, dpr);
     this.flock.resize(rect.width, rect.height);
     this.flock.cellH = this.renderer.ch;
+    this.placeOver();
     // A real resize moves the ledges: everyone takes off (the page re-sends perches afterwards).
     const resized = this.size.width > 0 && (rect.width !== this.size.width || rect.height !== this.size.height);
     this.size = { width: rect.width, height: rect.height };
@@ -214,6 +243,8 @@ export class AnimalEngine {
 
   private onMotionPreference = () => {
     this.flock.perches = this.reducedMotion.matches ? [] : this.perches;
+    this.flock.hoops = this.reducedMotion.matches ? [] : this.hoops;
+    this.flock.still = this.reducedMotion.matches;
     if (this.reducedMotion.matches) {
       this.flock.disturb();
       cancelAnimationFrame(this.raf);
@@ -239,6 +270,7 @@ export class AnimalEngine {
     p.x = i.x;
     p.y = i.y;
     p.inside = i.inside;
+    p.covered = i.covered;
   }
 
   private track(e: PointerEvent) {
@@ -258,6 +290,7 @@ export class AnimalEngine {
     i.last = e.timeStamp;
     i.at = performance.now();
     i.inside = true;
+    i.covered = e.target instanceof Element && e.target.closest("[data-covers]") !== null;
   }
 
   private onPointerMove = (e: PointerEvent) => this.track(e);

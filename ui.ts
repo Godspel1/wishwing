@@ -167,6 +167,30 @@ export interface Ledge {
 
 let metrics: CanvasRenderingContext2D | null = null;
 
+/** The clock's digits themselves, not the line box (line-height 1 leaves room above the glyphs) or am/pm. */
+function clockDigits() {
+  const time = document.querySelector<HTMLElement>(".clock-time");
+  if (!time?.textContent) return null;
+  metrics ??= document.createElement("canvas").getContext("2d");
+  const r = time.getBoundingClientRect();
+  const cs = getComputedStyle(time);
+  let { top, bottom } = r;
+  if (metrics) {
+    metrics.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+    const m = metrics.measureText("0123456789");
+    bottom = r.top + (r.height - (m.fontBoundingBoxAscent + m.fontBoundingBoxDescent)) / 2 + m.fontBoundingBoxAscent;
+    top = bottom - m.actualBoundingBoxAscent;
+  }
+  const period = time.querySelector<HTMLElement>(".period")?.getBoundingClientRect();
+  return { left: r.left, right: period && period.width ? period.left - 4 : r.right, top, bottom };
+}
+
+/** What the dragon may fly through (client px): the clock's digits. */
+export function measureHoops() {
+  const d = clockDigits();
+  return d ? [{ id: "clock", x0: d.left, y0: d.top, x1: d.right, y1: d.bottom }] : [];
+}
+
 /**
  * Where butterflies may land: the top edge of the search box (except under the greeting and clock,
  * whose text would cover them) and the top of the clock's digits.
@@ -189,21 +213,8 @@ export function measureLedges(): Ledge[] {
     ledges.push({ id: "composer", x0: r.left + radius, x1: r.right - radius, y: r.top, keepOut: above });
   }
 
-  if (time && time.textContent) {
-    // The digits' tops, not the line box (line-height 1 leaves room above the glyphs).
-    metrics ??= document.createElement("canvas").getContext("2d");
-    const r = time.getBoundingClientRect();
-    const cs = getComputedStyle(time);
-    let top = r.top;
-    if (metrics) {
-      metrics.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
-      const m = metrics.measureText("0123456789");
-      const baseline = r.top + (r.height - (m.fontBoundingBoxAscent + m.fontBoundingBoxDescent)) / 2 + m.fontBoundingBoxAscent;
-      top = baseline - m.actualBoundingBoxAscent;
-    }
-    const period = time.querySelector<HTMLElement>(".period")?.getBoundingClientRect();
-    ledges.push({ id: "clock", x0: r.left, x1: period && period.width ? period.left - 4 : r.right, y: top - 6 });
-  }
+  const d = clockDigits();
+  if (d) ledges.push({ id: "clock", x0: d.left, x1: d.right, y: d.top - 6 });
   return ledges;
 }
 

@@ -49,6 +49,8 @@ export interface PointerState {
   stir: number;
   /** Over the window at all. */
   inside: boolean;
+  /** Over something that hides the creatures (the settings drawer; anything marked data-covers). */
+  covered: boolean;
 }
 
 /**
@@ -61,6 +63,15 @@ export interface Perch {
   x1: number;
   y: number;
   keepOut?: [number, number][];
+}
+
+/** Something creatures can fly through, in front of some of it and behind the rest: the clock's digits (canvas px). */
+export interface Hoop {
+  id: string;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
 }
 
 /** Strength of avoidPointer at Shyness 1, px/s². */
@@ -167,6 +178,8 @@ export interface Animal<C extends Creature = Creature> {
   hide?: (keyof SharedTuning)[];
   /** Screen area per individual at density 1 on a laptop-sized screen (see REFERENCE_SIZE), px². */
   area: number;
+  /** Individuals at density 1 whatever the screen size, for animals that come singly (instead of by `area`). */
+  crowd?: number;
   /** Most individuals the flock will hold. */
   max?: number;
   /** Size of the nearest at size 1, relative to the shared base (a fifth of the screen's short side). */
@@ -220,9 +233,13 @@ export class Flock<C extends Creature = Creature> {
   /** Scratch acceleration the steering helpers add into. */
   readonly acc = { x: 0, y: 0 };
   /** The pointer, shared with the engine (see AnimalEngine.wire()). */
-  pointer: PointerState = { x: 0, y: 0, vx: 0, vy: 0, stir: 0, inside: false };
+  pointer: PointerState = { x: 0, y: 0, vx: 0, vy: 0, stir: 0, inside: false, covered: false };
   /** Where creatures may land (see Perch). Empty under reduced motion. */
   perches: Perch[] = [];
+  /** What creatures may fly through (see Hoop). Empty under reduced motion. */
+  hoops: Hoop[] = [];
+  /** Reduced motion: only a single frame will be shown. */
+  still = false;
   /** When something last shooed perched creatures off (typing, a resize); nothing lands until quietUntil. */
   disturbedAt = -Infinity;
   quietUntil = 0;
@@ -263,6 +280,7 @@ export class Flock<C extends Creature = Creature> {
    */
   get target() {
     const { width: W, height: H, animal } = this;
+    if (animal.crowd && !this.count) return clamp(Math.round(animal.crowd * this.tuning.density), 1, animal.max ?? 200);
     const shrink = (this.base / animal.scale / REFERENCE_SIZE) ** 2;
     return this.count ?? clamp(Math.round(((W * H) / (animal.area * shrink)) * this.tuning.density), 1, animal.max ?? 200);
   }
